@@ -6,8 +6,18 @@ set -o pipefail
 
 # Cleanup openvpn process
 cleanup() {
-    kill -SIGTERM "${openvpn_pid}"
-    wait "${openvpn_pid}"
+    if [[ -n "${openvpn_pid:-}" ]] && kill -0 "${openvpn_pid}" 2>/dev/null; then
+        kill -SIGTERM "${openvpn_pid}" 2>/dev/null || true
+        wait "${openvpn_pid}" 2>/dev/null || true
+    fi
+
+    if [[ -n "${auth_file:-}" && -f "${auth_file}" ]]; then
+        rm -f "${auth_file}"
+    fi
+
+    if [[ -n "${runtime_config_file:-}" && -f "${runtime_config_file}" && "${runtime_config_file}" != "${config_file:-}" ]]; then
+        rm -f "${runtime_config_file}"
+    fi
 }
 
 # If the $CONFIG_FILE variable is set, set config_file to that value, else get a random *.ovpn from the /config directory
@@ -27,6 +37,15 @@ fi
 # Print the config file name as info
 echo "Using config file: ${config_file}"
 
+runtime_config_file="${config_file}"
+
+# OpenVPN rejects explicit-exit-notify with TCP in newer versions.
+if grep -Eq '^[[:space:]]*proto[[:space:]]+tcp' "${config_file}"; then
+    runtime_config_file="$(mktemp)"
+    awk '!/^[[:space:]]*explicit-exit-notify([[:space:]]+.*)?$/' "${config_file}" > "${runtime_config_file}"
+    echo "Detected TCP profile; removed explicit-exit-notify for compatibility."
+fi
+
 # If $PASSWORD and $USERNAME are set, set auth_file to a temporary file containing the username and password
 if [[ -n "${PASSWORD:-}" && -n "${USERNAME:-}" ]]; then
     auth_file="$(mktemp)"
@@ -36,8 +55,9 @@ fi
 
 # Initialize openvpn_args with required arguments
 openvpn_args=(
-    "--config" "${config_file}"
+    "--config" "${runtime_config_file}"
     "--cd" "/config"
+    "--data-ciphers-fallback" "${DATA_CIPHERS_FALLBACK:-BF-CBC}"
 )
 
 # If ADAPTER is set, add the --dev option
@@ -70,4 +90,4 @@ openvpn_pid=$!
 trap cleanup EXIT
 
 # Wait for the openvpn process to exit
-wait $openvpn_pid
+wait "${openvpn_pid}"
