@@ -20,17 +20,37 @@ cleanup() {
     fi
 }
 
-# If the $CONFIG_FILE variable is set, set config_file to that value, else get a random *.ovpn from the /config directory
+config_dir="${CONFIG_DIR:-/config}"
+
+# If CONFIG_FILE is provided use it, otherwise choose a random *.ovpn from config_dir.
 if [[ -n "${CONFIG_FILE:-}" ]]; then
-    config_file="/config/${CONFIG_FILE}"
+    if [[ "${CONFIG_FILE}" = /* ]]; then
+        config_file="${CONFIG_FILE}"
+    else
+        config_file="${config_dir}/${CONFIG_FILE}"
+    fi
 else
-    config_file="$(find /config -type f -name '*.ovpn' | sort | shuf -n1)"
+    mapfile -d '' config_candidates < <(find -L "${config_dir}" -type f -iname '*.ovpn' -print0 | sort -z)
+    if (( ${#config_candidates[@]} > 0 )); then
+        random_index=$((RANDOM % ${#config_candidates[@]}))
+        config_file="${config_candidates[${random_index}]}"
+    else
+        config_file=""
+    fi
 fi
 
 
-# If no config files are present, print an error and exit
-if [[ ! -f "${config_file}" ]]; then
-    echo "No config file found. Please mount a config file to /config."
+# If no config file is present, print diagnostics and exit
+if [[ -z "${config_file}" || ! -e "${config_file}" ]]; then
+    echo "No config file found. Please mount a config file to ${config_dir}."
+    echo "CONFIG_FILE='${CONFIG_FILE:-}'"
+    echo "CONFIG_DIR='${config_dir}'"
+    if [[ -d "${config_dir}" ]]; then
+        echo "Directory contents of ${config_dir}:"
+        find -L "${config_dir}" -maxdepth 2 -mindepth 1 -print | sed 's/^/  - /'
+    else
+        echo "Config directory does not exist: ${config_dir}"
+    fi
     exit 1
 fi
 
@@ -57,8 +77,19 @@ fi
 openvpn_args=(
     "--config" "${runtime_config_file}"
     "--cd" "/config"
-    "--data-ciphers-fallback" "${DATA_CIPHERS_FALLBACK:-BF-CBC}"
 )
+
+# Optional OpenVPN 2.6+ cipher overrides.
+# Use a modern, supported fallback by default so older server profiles still work.
+if [[ -n "${DATA_CIPHERS:-}" ]]; then
+    openvpn_args+=( "--data-ciphers" "${DATA_CIPHERS}" )
+fi
+
+if [[ -n "${DATA_CIPHERS_FALLBACK:-}" ]]; then
+    openvpn_args+=( "--data-ciphers-fallback" "${DATA_CIPHERS_FALLBACK}" )
+else
+    openvpn_args+=( "--data-ciphers-fallback" "AES-256-CBC" )
+fi
 
 # If ADAPTER is set, add the --dev option
 if [[ -n "${ADAPTER:-}" ]]; then
