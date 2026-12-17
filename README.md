@@ -1,7 +1,10 @@
 # openvpn-client
 
-> **Warning**
+> **⚠️ Warning ⚠️**
+
 > This project is no longer being maintained; switch to wireguard instead: https://github.com/valterm/wireguard-client
+
+---
 
 A container for running an OpenVPN client. Aims to create a lightweight and easily deployable solution to run the client.
 
